@@ -16,6 +16,7 @@ ARG BLENDER_VERSION=5.2.6
 ARG VARIANT=standard
 ARG APT_MIRROR=""
 ARG BLENDER_MIRROR="https://download.blender.org/release"
+ARG BLENDER_SHA256=""
 ARG USERNAME=dev
 ARG USER_UID=1000
 ARG USER_GID=1000
@@ -24,10 +25,12 @@ ARG USER_GID=1000
 # Forge CLIs (gh, tea) are intentionally omitted so platform tokens stay in the control plane / MCP.
 RUN set -eux; \
     if [ -n "${APT_MIRROR}" ]; then \
+        APT_BASE="${APT_MIRROR%/}"; \
+        APT_BASE="${APT_BASE%/debian}"; \
         if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-            sed -i "s|http://deb.debian.org|${APT_MIRROR}|g; s|https://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+            sed -i "s|http://deb.debian.org|${APT_BASE}|g; s|https://deb.debian.org|${APT_BASE}|g" /etc/apt/sources.list.d/debian.sources; \
         elif [ -f /etc/apt/sources.list ]; then \
-            sed -i "s|http://deb.debian.org|${APT_MIRROR}|g; s|https://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list; \
+            sed -i "s|http://deb.debian.org|${APT_BASE}|g; s|https://deb.debian.org|${APT_BASE}|g" /etc/apt/sources.list; \
         fi; \
     fi; \
     apt-get update; \
@@ -45,6 +48,7 @@ RUN set -eux; \
         libasound2 \
         libdbus-1-3 \
         libegl1 \
+        libegl-mesa0 \
         libgl1 \
         libgl1-mesa-dri \
         libglx-mesa0 \
@@ -84,8 +88,12 @@ RUN set -eux; \
     BLENDER_MINOR="$(printf '%s' "${BLENDER_VERSION}" | cut -d. -f1,2)"; \
     BLENDER_URL="${BLENDER_MIRROR%/}/Blender${BLENDER_MINOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"; \
     mkdir -p /opt/blender; \
-    curl -fsSL --retry 3 --retry-delay 2 "${BLENDER_URL}" \
-        | tar -xJ --strip-components=1 -C /opt/blender; \
+    curl -fsSL --retry 3 --retry-delay 2 -o /tmp/blender.tar.xz "${BLENDER_URL}"; \
+    if [ -n "${BLENDER_SHA256}" ]; then \
+        printf '%s  %s\n' "${BLENDER_SHA256}" /tmp/blender.tar.xz | sha256sum -c -; \
+    fi; \
+    tar -xJf /tmp/blender.tar.xz --strip-components=1 -C /opt/blender; \
+    rm -f /tmp/blender.tar.xz; \
     ln -sf /opt/blender/blender /usr/local/bin/blender; \
     blender --version
 

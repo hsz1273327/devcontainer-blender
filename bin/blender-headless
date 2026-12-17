@@ -5,7 +5,7 @@ set -euo pipefail
 # fall back to Mesa llvmpipe software rendering when no GPU device is mounted.
 has_dri_device=0
 if [ -d /dev/dri ]; then
-    for dev in /dev/dri/renderD* /dev/dri/card*; do
+    for dev in /dev/dri/renderD*; do
         if [ -r "${dev}" ] && [ -w "${dev}" ]; then
             has_dri_device=1
             break

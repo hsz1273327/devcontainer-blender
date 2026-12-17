@@ -11,7 +11,7 @@ Lightweight, reproducible headless **Blender LTS** (`linux/amd64`) Dev Container
 
 - **Blender 5.2.6 LTS** installed at `/opt/blender` and symlinked to `/usr/local/bin/blender` (outside `/cache` so named volumes never shadow binaries).
 - **`/usr/local/bin/blender-headless` wrapper**: Automatically uses `/dev/dri` hardware acceleration when a GPU render node is mounted, and transparently falls back to Mesa `llvmpipe` + `xvfb-run` (`1280x720x24`) on headless CPU-only hosts.
-- **Graphics & media stack**: Mesa OpenGL / Vulkan (`libgl1`, `libgl1-mesa-dri`, `libglx-mesa0`, `libegl1`, `libvulkan1`, `mesa-vulkan-drivers`), `xvfb`, `xauth`, `ffmpeg`, `fontconfig`, `fonts-dejavu-core`, and `fonts-noto-cjk`.
+- **Graphics & media stack**: Mesa OpenGL / EGL / Vulkan (`libgl1`, `libgl1-mesa-dri`, `libglx-mesa0`, `libegl1`, `libegl-mesa0`, `libvulkan1`, `mesa-vulkan-drivers`), `xvfb`, `xauth`, `ffmpeg`, `fontconfig`, `fonts-dejavu-core`, and `fonts-noto-cjk`.
 - **Python & CLI utilities**: System `python3`, `python3-pil` (Pillow), `python3-numpy`, `git`, `ripgrep` (`rg`), `fd`, `jq`, `curl`, `unzip`, `xz-utils`, and `openssh-client`.
 - **Non-root `dev` user (`1000:1000`)**: Passwordless `sudo`, `video` and `render` group membership for GPU passthrough, writable `/cache` (`XDG_CACHE_HOME=/cache/xdg`, `BLENDER_USER_CACHE=/cache/blender`), and global `git safe.directory '*'`.
 - **Zero forge CLIs (`gh` / `tea`)**: Keeps platform tokens isolated in the control plane (`workspace-mcp`) or external MCP servers.
@@ -29,7 +29,7 @@ blender-headless --background --factory-startup --python scripts/render.py
 
 ### Linux AMD GPU Passthrough (`/dev/dri`)
 
-For Mesa OpenGL/Vulkan hardware acceleration on Linux hosts with AMD GPUs, start from [`examples/devcontainer.amd-gpu.json`](examples/devcontainer.amd-gpu.json), which adds `--device=/dev/dri`, `--group-add=video`, and `--group-add=render`. If your host also supports ROCm/HIP compute, add `--device=/dev/kfd` to `runArgs`.
+For Mesa OpenGL/Vulkan hardware acceleration on Linux hosts with AMD GPUs, start from [`examples/devcontainer.amd-gpu.json`](examples/devcontainer.amd-gpu.json), which adds `--device=/dev/dri`, `--group-add=video`, and `--group-add=render`. If your host's `/dev/dri/renderD128` group ID differs from the container's `render` GID, replace `--group-add=render` with the numeric host GID from `stat -c '%g' /dev/dri/renderD128`. If your host also supports ROCm/HIP compute, add `--device=/dev/kfd` to `runArgs`.
 
 ## Build Arguments
 
@@ -37,8 +37,9 @@ For Mesa OpenGL/Vulkan hardware acceleration on Linux hosts with AMD GPUs, start
 | --- | --- | --- |
 | `BASE_REGISTRY` | `docker.io/library` | Container registry prefix for `debian:bookworm-slim` |
 | `BLENDER_VERSION` | `5.2.6` | Official Blender Linux x64 version to install |
-| `APT_MIRROR` | `""` | Optional Debian APT mirror (e.g. `https://mirrors.tuna.tsinghua.edu.cn/debian`) |
+| `APT_MIRROR` | `""` | Optional Debian APT mirror host root (e.g. `https://mirrors.tuna.tsinghua.edu.cn`; trailing `/debian` is stripped automatically) |
 | `BLENDER_MIRROR` | `https://download.blender.org/release` | Optional Blender release mirror (e.g. `https://mirrors.tuna.tsinghua.edu.cn/blender/release`) |
+| `BLENDER_SHA256` | `""` | Optional SHA256 checksum to verify the downloaded Blender tarball |
 | `VARIANT` | `standard` | Image variant tag recorded in `IMAGE_VARIANT` |
 
 > **Platform note**: Official Blender Linux tarballs target `linux/amd64` only; `image.env` sets `PLATFORMS=linux/amd64`.
@@ -52,11 +53,11 @@ docker build -t devcontainer-blender:local .
 # Build with registry, APT, and Blender mirrors
 docker build \
   --build-arg BASE_REGISTRY=docker.m.daocloud.io/library \
-  --build-arg APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian \
+  --build-arg APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn \
   --build-arg BLENDER_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/blender/release \
   -t devcontainer-blender:local .
 
-# Smoke test with an empty named cache volume (includes a headless Cycles render)
+# Smoke test with an empty named cache volume (includes headless Cycles CPU and Workbench OpenGL/Mesa renders)
 docker volume create smoke-cache
 docker run --rm \
   -v "$PWD/test:/test:ro" \
