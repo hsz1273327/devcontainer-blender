@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Auto-detect accessible GPU render nodes under /dev/dri;
+# fall back to Mesa llvmpipe software rendering when no GPU device is mounted.
+has_dri_device=0
+if [ -d /dev/dri ]; then
+    for dev in /dev/dri/renderD* /dev/dri/card*; do
+        if [ -r "${dev}" ] && [ -w "${dev}" ]; then
+            has_dri_device=1
+            break
+        fi
+    done
+fi
+
+if [ "${has_dri_device}" -eq 0 ]; then
+    export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+    export GALLIUM_DRIVER="${GALLIUM_DRIVER:-llvmpipe}"
+fi
+
+if [ -n "${DISPLAY:-}" ]; then
+    exec blender "$@"
+fi
+
+exec xvfb-run -a -s "-screen 0 1280x720x24" blender "$@"

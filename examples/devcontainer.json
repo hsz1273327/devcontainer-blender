@@ -1,9 +1,9 @@
 {
-  "name": "Dev Container",
-  "image": "ghcr.io/hsz1273327/devcontainer-template:debian12-v0.1.0",
+  "name": "Blender Dev Container",
+  "image": "ghcr.io/hsz1273327/devcontainer-blender:blender5.2.6-v0.1.0",
   "remoteUser": "dev",
   "mounts": [
-    "source=devcontainer-template-cache,target=/cache,type=volume"
+    "source=devcontainer-blender-cache,target=/cache,type=volume"
   ],
   "remoteEnv": {
     "HTTP_PROXY": "${localEnv:HTTP_PROXY}",
@@ -13,7 +13,10 @@
   },
   "customizations": {
     "vscode": {
-      "extensions": []
+      "extensions": [
+        "ms-python.python",
+        "JacquesLucke.blender-development"
+      ]
     }
   }
 }

@@ -1,0 +1,27 @@
+{
+  "name": "Blender Dev Container (AMD GPU)",
+  "image": "ghcr.io/hsz1273327/devcontainer-blender:blender5.2.6-v0.1.0",
+  "remoteUser": "dev",
+  "runArgs": [
+    "--device=/dev/dri",
+    "--group-add=video",
+    "--group-add=render"
+  ],
+  "mounts": [
+    "source=devcontainer-blender-cache,target=/cache,type=volume"
+  ],
+  "remoteEnv": {
+    "HTTP_PROXY": "${localEnv:HTTP_PROXY}",
+    "HTTPS_PROXY": "${localEnv:HTTPS_PROXY}",
+    "NO_PROXY": "${localEnv:NO_PROXY}",
+    "ALL_PROXY": "${localEnv:ALL_PROXY}"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "JacquesLucke.blender-development"
+      ]
+    }
+  }
+}
