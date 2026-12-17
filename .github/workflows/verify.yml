@@ -1,0 +1,82 @@
+name: Verify Image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    outputs:
+      variants: ${{ steps.load.outputs.variants }}
+      cache_target: ${{ steps.load.outputs.cache_target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Load image.env
+        id: load
+        run: |
+          set -euo pipefail
+          if [ -f image.env ]; then
+            set -a
+            # shellcheck disable=SC1091
+            source image.env
+            set +a
+          fi
+          echo "variants=${VARIANTS:-[\"standard\"]}" >> "${GITHUB_OUTPUT}"
+          echo "cache_target=${CACHE_TARGET:-/cache}" >> "${GITHUB_OUTPUT}"
+
+  verify:
+    needs: config
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.config.outputs.variants) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image locally (${{ matrix.variant }})
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          build-args: |
+            VARIANT=${{ matrix.variant }}
+          tags: ${{ github.event.repository.name }}:verify-${{ matrix.variant }}
+          cache-from: type=gha,scope=verify-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=verify-${{ matrix.variant }}
+
+      - name: Run smoke tests (default container)
+        run: |
+          docker run --rm \
+            -e "EXPECTED_VARIANT=${{ matrix.variant }}" \
+            -v "${{ github.workspace }}/test:/test:ro" \
+            "${{ github.event.repository.name }}:verify-${{ matrix.variant }}" \
+            bash /test/smoke.sh
+
+      - name: Run smoke tests with empty named cache volume
+        run: |
+          VOL="verify-cache-${{ matrix.variant }}"
+          docker volume create "${VOL}"
+          docker run --rm \
+            -e "EXPECTED_VARIANT=${{ matrix.variant }}" \
+            -v "${{ github.workspace }}/test:/test:ro" \
+            -v "${VOL}:${{ needs.config.outputs.cache_target }}" \
+            "${{ github.event.repository.name }}:verify-${{ matrix.variant }}" \
+            bash /test/smoke.sh
+
+      - name: Clean up test volumes
+        if: always()
+        run: |
+          docker volume rm -f "verify-cache-${{ matrix.variant }}" || true

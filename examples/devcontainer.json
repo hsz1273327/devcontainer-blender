@@ -1,0 +1,19 @@
+{
+  "name": "Dev Container",
+  "image": "ghcr.io/hsz1273327/devcontainer-template:debian12-v0.1.0",
+  "remoteUser": "dev",
+  "mounts": [
+    "source=devcontainer-template-cache,target=/cache,type=volume"
+  ],
+  "remoteEnv": {
+    "HTTP_PROXY": "${localEnv:HTTP_PROXY}",
+    "HTTPS_PROXY": "${localEnv:HTTPS_PROXY}",
+    "NO_PROXY": "${localEnv:NO_PROXY}",
+    "ALL_PROXY": "${localEnv:ALL_PROXY}"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": []
+    }
+  }
+}

@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and push (e.g. go1.25-v0.1.0, node24-v0.1.0, godot4.7.2-v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    outputs:
+      full_tag: ${{ steps.meta.outputs.full_tag }}
+      runtime_name: ${{ steps.meta.outputs.runtime_name }}
+      runtime_version: ${{ steps.meta.outputs.runtime_version }}
+      runtime_minor: ${{ steps.meta.outputs.runtime_minor }}
+      semver: ${{ steps.meta.outputs.semver }}
+      runtime_build_arg: ${{ steps.meta.outputs.runtime_build_arg }}
+      platforms: ${{ steps.meta.outputs.platforms }}
+      variants: ${{ steps.meta.outputs.variants }}
+      default_variant: ${{ steps.meta.outputs.default_variant }}
+      cache_target: ${{ steps.meta.outputs.cache_target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+
+      - name: Load image.env and parse release tag
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ -f image.env ]; then
+            set -a
+            # shellcheck disable=SC1091
+            source image.env
+            set +a
+          fi
+
+          TAG="${{ inputs.tag || github.event.release.tag_name || github.ref_name }}"
+          if [[ ! "${TAG}" =~ ^([a-z][a-z-]*)([0-9]+(\.[0-9]+)*)-v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
+            echo "ERROR: Tag '${TAG}' must match pattern <runtime><version>-v<semver> (e.g. go1.25-v0.1.0, node24-v0.1.0, godot4.7.2-v0.1.0)" >&2
+            exit 1
+          fi
+
+          RUNTIME_NAME="${BASH_REMATCH[1]}"
+          RUNTIME_VERSION="${BASH_REMATCH[2]}"
+          RUNTIME_MINOR="$(echo "${RUNTIME_VERSION}" | cut -d. -f1,2)"
+          SEMVER="${BASH_REMATCH[4]}"
+
+          echo "full_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "runtime_name=${RUNTIME_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "runtime_version=${RUNTIME_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "runtime_minor=${RUNTIME_MINOR}" >> "${GITHUB_OUTPUT}"
+          echo "semver=${SEMVER}" >> "${GITHUB_OUTPUT}"
+          echo "runtime_build_arg=${RUNTIME_BUILD_ARG:-RUNTIME_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "platforms=${PLATFORMS:-linux/amd64,linux/arm64}" >> "${GITHUB_OUTPUT}"
+          echo "variants=${VARIANTS:-[\"standard\"]}" >> "${GITHUB_OUTPUT}"
+          echo "default_variant=${DEFAULT_VARIANT:-standard}" >> "${GITHUB_OUTPUT}"
+          echo "cache_target=${CACHE_TARGET:-/cache}" >> "${GITHUB_OUTPUT}"
+
+  smoke-test:
+    needs: config
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.config.outputs.variants) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build native image for smoke test (${{ matrix.variant }})
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          build-args: |
+            ${{ needs.config.outputs.runtime_build_arg }}=${{ needs.config.outputs.runtime_version }}
+            VARIANT=${{ matrix.variant }}
+          tags: ${{ github.event.repository.name }}:release-test-${{ matrix.variant }}
+          cache-from: type=gha,scope=release-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.variant }}
+
+      - name: Run smoke tests
+        run: |
+          VOL="rel-cache-${{ matrix.variant }}"
+          docker volume create "${VOL}"
+          docker run --rm \
+            -e "EXPECTED_RUNTIME_VERSION=${{ needs.config.outputs.runtime_version }}" \
+            -e "EXPECTED_VARIANT=${{ matrix.variant }}" \
+            -v "${{ github.workspace }}/test:/test:ro" \
+            -v "${VOL}:${{ needs.config.outputs.cache_target }}" \
+            "${{ github.event.repository.name }}:release-test-${{ matrix.variant }}" \
+            bash /test/smoke.sh
+
+      - name: Clean up test volumes
+        if: always()
+        run: |
+          docker volume rm -f "rel-cache-${{ matrix.variant }}" || true
+
+  release:
+    needs: [config, smoke-test]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.config.outputs.variants) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+
+      - name: Prepare image tags
+        id: tags
+        run: |
+          BASE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          if [ "${{ matrix.variant }}" = "${{ needs.config.outputs.default_variant }}" ]; then
+            FULL="${{ needs.config.outputs.full_tag }}"
+            MINOR="${{ needs.config.outputs.runtime_name }}${{ needs.config.outputs.runtime_minor }}"
+            LATEST="latest"
+          else
+            FULL="${{ needs.config.outputs.runtime_name }}${{ needs.config.outputs.runtime_version }}-${{ matrix.variant }}-v${{ needs.config.outputs.semver }}"
+            MINOR="${{ needs.config.outputs.runtime_name }}${{ needs.config.outputs.runtime_minor }}-${{ matrix.variant }}"
+            LATEST="${{ matrix.variant }}"
+          fi
+          {
+            echo "verify_tag=${FULL}"
+            echo "list<<EOF"
+            echo "${BASE}:${FULL}"
+            echo "${BASE}:${MINOR}"
+            echo "${BASE}:${LATEST}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image (${{ matrix.variant }})
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ needs.config.outputs.platforms }}
+          push: true
+          build-args: |
+            ${{ needs.config.outputs.runtime_build_arg }}=${{ needs.config.outputs.runtime_version }}
+            VARIANT=${{ matrix.variant }}
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha,scope=release-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.variant }}
+
+      - name: Verify multi-arch manifest (${{ matrix.variant }})
+        run: |
+          MANIFEST="$(docker buildx imagetools inspect "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.verify_tag }}")"
+          echo "${MANIFEST}"
+          IFS=',' read -ra ARCHS <<< "${{ needs.config.outputs.platforms }}"
+          for arch in "${ARCHS[@]}"; do
+            echo "${MANIFEST}" | grep -q "${arch}"
+          done

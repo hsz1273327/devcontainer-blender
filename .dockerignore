@@ -1,0 +1,8 @@
+.git
+.gitignore
+.github
+examples
+scripts
+test
+*.md
+LICENSE
